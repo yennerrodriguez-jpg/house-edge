@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>House Edge – HTML5 Prototype</title>
+  <style>
+    body {
+      background: #050510;
+      color: #f5f5f5;
+      font-family: system-ui, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+    }
+    .game {
+      background: #111325;
+      border-radius: 12px;
+      padding: 20px 24px;
+      width: 360px;
+      box-shadow: 0 0 30px rgba(0,0,0,0.6);
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.4rem;
+      text-align: center;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #ffcc55;
+    }
+    .stats {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      font-size: 0.9rem;
+    }
+    .stat-label {
+      color: #888;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .stat-value {
+      font-weight: bold;
+    }
+    .meter {
+      margin: 10px 0 16px;
+    }
+    .meter-label {
+      font-size: 0.75rem;
+      color: #aaa;
+      margin-bottom: 4px;
+    }
+    .meter-bar {
+      width: 100%;
+      height: 10px;
+      background: #22263a;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #4caf50, #ff9800, #f44336);
+      transition: width 0.2s;
+    }
+    .log {
+      background: #080a16;
+      border-radius: 8px;
+      padding: 8px;
+      height: 120px;
+      overflow-y: auto;
+      font-size: 0.8rem;
+      margin-bottom: 12px;
+    }
+    .log p {
+      margin: 4px 0;
+    }
+    .log p.system {
+      color: #7fb7ff;
+    }
+    .log p.warning {
+      color: #ff8080;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      flex: 1 1 48%;
+      padding: 8px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    button.bet {
+      background: #ffcc55;
+      color: #111325;
+    }
+    button.loan {
+      background: #ff5555;
+      color: #fff;
+    }
+    button.quit {
+      background: #4caf50;
+      color: #fff;
+    }
+    button.disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    .ending {
+      margin-top: 10px;
+      font-size: 0.9rem;
+      text-align: center;
+      color: #ff8080;
+    }
+  </style>
+</head>
+<body>
+  <div class="game">
+    <h1>House Edge</h1>
+
+    <div class="stats">
+      <div>
+        <div class="stat-label">Balance</div>
+        <div class="stat-value" id="balance">$500</div>
+      </div>
+      <div>
+        <div class="stat-label">Debt</div>
+        <div class="stat-value" id="debt">$0</div>
+      </div>
+      <div>
+        <div class="stat-label">Streak</div>
+        <div class="stat-value" id="streak">0</div>
+      </div>
+    </div>
+
+    <div class="meter">
+      <div class="meter-label">Distortion (risk perception)</div>
+      <div class="meter-bar">
+        <div class="meter-fill" id="distortionFill"></div>
+      </div>
+    </div>
+
+    <div class="log" id="log"></div>
+
+    <div class="controls">
+      <button class="bet" id="betBtn">Bet $50</button>
+      <button class="loan" id="loanBtn">Take Loan $200</button>
+      <button class="quit" id="quitBtn">Walk Away</button>
+    </div>
+
+    <div class="ending" id="ending"></div>
+  </div>
+
+  <script>
+    const balanceEl = document.getElementById('balance');
+    const debtEl = document.getElementById('debt');
+    const streakEl = document.getElementById('streak');
+    const distortionFill = document.getElementById('distortionFill');
+    const logEl = document.getElementById('log');
+    const betBtn = document.getElementById('betBtn');
+    const loanBtn = document.getElementById('loanBtn');
+    const quitBtn = document.getElementById('quitBtn');
+    const endingEl = document.getElementById('ending');
+
+    let balance = 500;
+    let debt = 0;
+    let streak = 0;
+    let distortion = 0; // 0–100
+    let earlyWinPhase = true;
+    let rounds = 0;
+    let gameOver = false;
+
+    function fmt(n) {
+      return '$' + n.toFixed(0);
+    }
+
+    function updateUI() {
+      balanceEl.textContent = fmt(balance);
+      debtEl.textContent = fmt(debt);
+      streakEl.textContent = streak;
+      distortionFill.style.width = distortion + '%';
+
+      if (gameOver) {
+        betBtn.classList.add('disabled');
+        loanBtn.classList.add('disabled');
+        quitBtn.classList.add('disabled');
+      }
+    }
+
+    function log(msg, type = 'system') {
+      const p = document.createElement('p');
+      p.textContent = msg;
+      p.classList.add(type);
+      logEl.appendChild(p);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function checkPhase() {
+      // After a few rounds, shift odds against player
+      if (rounds > 5) earlyWinPhase = false;
+    }
+
+    function getWinChance() {
+      // Early phase: ~60% win, later: ~30% win, distorted by "distortion"
+      const base = earlyWinPhase ? 0.6 : 0.3;
+      const illusionBoost = distortion / 300; // makes player *feel* luckier, but doesn't change real odds
+      return { real: base, perceived: Math.min(0.95, base + illusionBoost) };
+    }
+
+    function endGame(type) {
+      gameOver = true;
+      if (type === 'escape') {
+        endingEl.textContent = 'You walked away before the house took everything. You escaped the cycle.';
+      } else if (type === 'collapse') {
+        endingEl.textContent = 'You lost everything and drowned in debt. The house always wins in the long run.';
+      } else if (type === 'recovery') {
+        endingEl.textContent = 'You hit bottom, but there is still a path to rebuild—if you stop chasing losses.';
+      }
+      updateUI();
+    }
+
+    betBtn.addEventListener('click', () => {
+      if (gameOver) return;
+      const betAmount = 50;
+
+      if (balance < betAmount) {
+        log('You don’t have enough to bet. Maybe a loan will fix it… right?', 'warning');
+        return;
+      }
+
+      rounds++;
+      checkPhase();
+
+      balance -= betAmount;
+
+      const { real, perceived } = getWinChance();
+      const roll = Math.random();
+      const win = roll < real;
+
+      if (win) {
+        const winAmount = betAmount * 2;
+        balance += winAmount;
+        streak++;
+        distortion = Math.min(100, distortion + 8);
+        log(`You WON ${fmt(winAmount)}! It feels like you’re on a streak. (Perceived odds: ${(perceived*100).toFixed(0)}%)`);
+      } else {
+        streak = 0;
+        distortion = Math.min(100, distortion + 4);
+        log(`You lost ${fmt(betAmount)}. You’re sure the next one will hit. (Perceived odds: ${(perceived*100).toFixed(0)}%)`, 'warning');
+      }
+
+      if (balance <= 0 && debt > 0) {
+        endGame('collapse');
+      } else if (balance <= 0 && debt === 0) {
+        log('You’re broke. Loans are starting to look tempting.', 'warning');
+      }
+
+      updateUI();
+    });
+
+    loanBtn.addEventListener('click', () => {
+      if (gameOver) return;
+      const loanAmount = 200;
+      const interest = 0.25; // 25% interest per loan
+
+      debt += loanAmount * (1 + interest);
+      balance += loanAmount;
+      distortion = Math.min(100, distortion + 10);
+
+      log(`You took a loan of ${fmt(loanAmount)}. You now owe ${fmt(debt)}. You tell yourself it’s temporary.`);
+
+      if (debt > 1500) {
+        log('Debt collectors are circling. Every bet feels heavier.', 'warning');
+      }
+
+      updateUI();
+    });
+
+    quitBtn.addEventListener('click', () => {
+      if (gameOver) return;
+
+      if (distortion > 60 && balance > 0) {
+        log('You hover over the exit… but your brain whispers: “One more bet.”', 'warning');
+        // Small chance to actually quit if highly distorted
+        if (Math.random() < 0.2) {
+          endGame('escape');
+        }
+      } else {
+        if (debt > 0 && balance <= 0) {
+          endGame('collapse');
+        } else if (debt > 0) {
+          endGame('recovery');
+        } else {
+          endGame('escape');
+        }
+      }
+    });
+
+    // Intro
+    log('You walk into the casino with $500 and a feeling that tonight is your night.');
+    log('The odds look good. The lights are warm. The house edge is invisible.');
+
+    updateUI();
+  </script>
+</body>
+</html>
